@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>For You 🌸</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;1,300;1,500&family=Fira+Code:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{--pink:#ff6fa5;--soft:#ffd9e6}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;overflow:hidden;color:var(--soft);font-family:"Cormorant Garamond",Georgia,serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#intro{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;transition:opacity 1.4s ease,filter 1.4s ease}
+#intro.hide{opacity:0;filter:blur(10px);pointer-events:none}
+#intro h1{font-weight:300;font-style:italic;font-size:clamp(1.6rem,5.2vw,2.6rem);line-height:1.25;max-width:20em;margin:0 auto 2rem;text-shadow:0 0 22px rgba(255,80,150,.65);animation:rise 2.4s ease both}
+.row{display:flex;flex-direction:column;align-items:center;gap:1.4rem;animation:rise 2.4s .8s ease both}
+#nm{width:min(80vw,330px);background:transparent;border:0;border-bottom:1px solid var(--pink);color:#fff;text-align:center;font:italic 300 1.7rem "Cormorant Garamond",Georgia,serif;padding:.4rem;outline:0;transition:box-shadow .4s}
+#nm:focus{box-shadow:0 12px 24px -14px var(--pink)}
+#nm.shake{animation:shake .4s}
+#go,#ctl button{font:inherit;cursor:pointer}
+#go{background:transparent;color:#ffb6d0;border:1px solid var(--pink);border-radius:99px;padding:.55rem 2.2rem;font-size:1.15rem;letter-spacing:.08em;transition:box-shadow .3s,background .3s}
+#go:hover,#go:focus-visible{background:rgba(255,90,150,.14);box-shadow:0 0 22px rgba(255,90,150,.55);outline:0}
+#msg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,760px);text-align:center;pointer-events:none;opacity:0;transition:opacity 1.6s;padding:2.2rem 1rem;background:radial-gradient(closest-side,rgba(0,0,0,.6),transparent);font-style:italic;font-weight:500;font-size:clamp(1.5rem,4.6vw,2.8rem);line-height:1.3;text-shadow:0 0 16px rgba(255,60,130,.85),0 0 3px #000,0 2px 26px #000}
+#msg.on{opacity:1}
+#cr{display:inline-block;margin-left:2px;animation:blink 1s steps(2) infinite}
+#ctl{position:fixed;right:14px;bottom:calc(12px + env(safe-area-inset-bottom,0px));display:flex;gap:6px;opacity:0;transition:opacity 2s;pointer-events:none}
+#ctl.on{opacity:.5;pointer-events:auto}
+#ctl:hover{opacity:1}
+#ctl button{background:none;border:0;color:#ffb6d0;font-family:"Fira Code",monospace;font-size:12px;padding:8px}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes blink{50%{opacity:0}}
+@keyframes shake{25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="intro">
+  <div>
+    <h1>Before I show you something beautiful, what’s your name?</h1>
+    <div class="row">
+      <input id="nm" maxlength="24" placeholder="your name" autocomplete="off" spellcheck="false" aria-label="Your name">
+      <button id="go">Enter</button>
+    </div>
+  </div>
+</div>
+<div id="msg"><span id="mt"></span><span id="cr">|</span></div>
+<div id="ctl"><button id="rp">↻ replay</button><button id="chg">✎ change name</button></div>
+
+<script>
+"use strict";
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const sm = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+const rnd = Math.random;
+const hsl = (h, s, l, a = 1) => `hsla(${((h % 360) + 360) % 360},${clamp(s, 0, 100)}%,${clamp(l, 0, 100)}%,${a})`;
+const dirCh = (dx, dy) => {
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  if (ax > ay * 2.4) return "-";
+  if (ay > ax * 2.4) return "|";
+  return dx * dy < 0 ? "/" : "\\";
+};
+
+/* ---------- canvas + ASCII cell grid ---------- */
+const cv = $("#c"), ctx = cv.getContext("2d");
+let W, H, fs, cw, ch, cols, rows, mobile, U;
+let gz, gch, gcol, touched = [], stars = [], motes = [], parts = [];
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  mobile = W < 700;
+  fs = mobile ? 10 : 13; cw = fs * 0.62; ch = fs * 1.05;
+  cols = Math.ceil(W / cw); rows = Math.ceil(H / ch);
+  gz = new Float32Array(cols * rows).fill(-1e9);
+  gch = new Array(cols * rows); gcol = new Array(cols * rows); touched = [];
+  U = Math.min(W * (mobile ? 0.34 : 0.17), H * 0.27);
+  cv.style.filter = mobile ? "none" : "drop-shadow(0 0 3px rgba(255,70,140,.45))";
+  stars = Array.from({ length: mobile ? 70 : 170 }, (_, i) => ({
+    x: rnd() * W, y: rnd() * H, ph: rnd() * 6.28, sp: 0.4 + rnd() * 1.2,
+    c: ".+*'"[(rnd() * 4) | 0], w: i % 5 === 0
+  }));
+  motes = Array.from({ length: mobile ? 28 : 55 }, () => ({ x: rnd() * W, y: rnd() * H, s: 4 + rnd() * 10, ph: rnd() * 6.28 }));
+}
+function plot(x, y, z, c, col) {
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
+  const i = ((y / ch) | 0) * cols + ((x / cw) | 0);
+  if (gz[i] === -1e9) touched.push(i);
+  if (z > gz[i]) { gz[i] = z; gch[i] = c; gcol[i] = col; }
+}
+
+/* ---------- flower layout ---------- */
+const FL = [
+  { x: .30, y: .28, s: 1.00, d: 0.0, b: .40, bend: -.5, hue: -10, open: 1 },
+  { x: .70, y: .46, s: 1.00, d: 1.4, b: .62, bend: .5,  hue: -14, open: 1 },
+  { x: .34, y: .72, s: .95,  d: 2.8, b: .46, bend: -.4, hue: -8,  open: 1 },
+  { x: .86, y: .80, s: .42,  d: 1.0, b: .82, bend: .3,  hue: -20, open: .1 },
+  { x: .62, y: .12, s: .40,  d: 1.8, b: .55, bend: .2,  hue: -20, open: .08 }
+].map((f, i) => ({ ...f, i, rot: rnd() * 1.0, ph: i * 1.9, tips: [], b1: false, b2: false }));
+const LEAVES = [{ u: .27, side: -1 }, { u: .48, side: 1 }, { u: .66, side: -1 }];
+const openStart = F => 5.5 + F.d * 0.7;
+const OPEN_DUR = 5.5;
+const T_MSG = openStart(FL[2]) + OPEN_DUR + 0.3;
+
+/* ---------- particles ---------- */
+const MAXP = () => mobile ? 90 : 220;
+function spark(x, y, n, burst) {
+  for (let i = 0; i < n && parts.length < MAXP(); i++) {
+    const a = rnd() * 6.28, v = burst ? 20 + rnd() * 70 : 6 + rnd() * 24;
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 10, l: 0, m: 1.2 + rnd() * 1.8,
+      c: "*+.`'"[(rnd() * 5) | 0], h: rnd() < .3 ? 48 : 335 + rnd() * 25 });
+  }
+}
+
+/* ---------- stars (always on) ---------- */
+function drawStars(t) {
+  for (const s of stars) {
+    const a = 0.12 + 0.88 * (0.5 + 0.5 * Math.sin(t * s.sp + s.ph));
+    ctx.globalAlpha = a * (s.w ? 1 : 0.7);
+    ctx.fillStyle = s.w ? "#ffe6f0" : "#c9d4ff";
+    ctx.fillText(s.w ? "*" : s.c, s.x, s.y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- flower pieces ---------- */
+function bez(a, b, c, u) {
+  const v = 1 - u;
+  return [v * v * a[0] + 2 * v * u * b[0] + u * u * c[0], v * v * a[1] + 2 * v * u * b[1] + u * u * c[1]];
+}
+function bezD(a, b, c, u) {
+  return [2 * (1 - u) * (b[0] - a[0]) + 2 * u * (c[0] - b[0]), 2 * (1 - u) * (b[1] - a[1]) + 2 * u * (c[1] - b[1])];
+}
+
+function leaf(bx, by, side, L, wind) {
+  const a = 0.95 - wind * 0.1, NT = 14, droop = 0.55;
+  for (let ti = 1; ti <= NT; ti++) {
+    const t = ti / NT;
+    const px = bx + side * Math.sin(a) * L * t;
+    const py = by - Math.cos(a) * L * t + droop * L * t * t;
+    const dx = side * Math.sin(a), dy = -Math.cos(a) + 2 * droop * t;
+    const n = Math.hypot(dx, dy), nx = -dy / n, ny = dx / n;
+    const w = L * 0.15 * Math.sin(Math.PI * Math.pow(t, 0.9));
+    for (let j = -2; j <= 2; j++) {
+      const s = j / 2;
+      const col = hsl(128 + s * 8, 55, 22 + (1 - Math.abs(s)) * 16 + t * 5);
+      plot(px + nx * w * s, py + ny * w * s, -200, j === 0 ? dirCh(dx, dy) : (Math.abs(s) > .9 ? ":" : "."), col);
+    }
+  }
+}
+
+function flower(F, hx, hy, o, L, wind) {
+  const NT = mobile ? 26 : 34, NS = mobile ? 11 : 15, mid = (NS - 1) / 2;
+  const tilt = 0.5, ct = Math.cos(tilt), st = Math.sin(tilt), zb = F.y * 120;
+  F.tips.length = 0;
+  for (let k = 0; k < 6; k++) {
+    const outer = k % 2 === 0, phi = k * Math.PI / 3 + F.rot + wind * 0.05, tw = k % 2 ? -1 : 1;
+    const eo = sm(o * 1.15 - (outer ? 0 : 0.15));
+    const th = lerp(0.07, outer ? 1.35 : 1.15, eo), curl = eo * (outer ? 1 : 0.85);
+    const Wp = L * (outer ? 0.30 : 0.36) * (1 + 0.15 * eo), r0 = L * 0.07 * (1 - eo * 0.6);
+    const am = th + curl * 0.5;
+    const axCh = dirCh(Math.sin(am) * Math.cos(phi), -Math.cos(am) * ct + Math.sin(am) * Math.sin(phi) * st);
+    for (let ti = 1; ti <= NT; ti++) {
+      const tt = ti / NT, a = th + curl * tt, sa = Math.sin(a), ca = Math.cos(a);
+      const ph2 = phi + eo * 0.5 * tt * tt * tw, cp = Math.cos(ph2), sp = Math.sin(ph2);
+      const w = Wp * Math.pow(Math.sin(Math.PI * Math.pow(tt, 0.9)), 0.6) * (1 + 0.14 * Math.sin(tt * 17 + k * 3));
+      const bx = r0 * cp + sa * cp * L * tt, by = ca * L * tt, bz = r0 * sp + sa * sp * L * tt;
+      for (let j = 0; j < NS; j++) {
+        const s = j / (NS - 1) * 2 - 1, as = Math.abs(s);
+        const ly = by + (Math.sin(tt * 13 + k * 2) * 0.07 + 0.1 * Math.sin(Math.PI * tt)) * L * s * s * eo;
+        const lx = bx - sp * w * s, lz = bz + cp * w * s;
+        const X = hx + lx, Y = hy - ly * ct + lz * st, Z = lz * ct + ly * st + zb;
+        if (ti === NT && j === mid) F.tips.push([X, Y]);
+        let h = F.hue + s * 5 + Math.sin(tt * 9 + j) * 3, sat = 92;
+        let l = 36 + 16 * Math.pow(1 - as, 2) + (Z - zb) / L * 10 + Math.sin(tt * 7 + k) * 4;
+        if (as < 0.12 && tt > 0.15) l -= 8;                       /* midrib groove */
+        if (tt < 0.55) {                                           /* lime throat streak + orange flanks */
+          const m = clamp(1 - tt / 0.55) * clamp(1 - as / 0.55);
+          h = lerp(h, 78, m); sat = lerp(sat, 75, m); l = lerp(l, 54, m * 0.9);
+          if (as > 0.3 && as < 0.65 && tt < 0.4) { const q = 0.5 * (1 - tt / 0.4); h = lerp(h, 28, q); l = lerp(l, 40, q); }
+        }
+        const g = clamp(1 - eo * 2.2) * (tt < 0.75 ? 1 : 0.3);   /* green while still a bud */
+        if (g > 0) { h = lerp(h, 105, g * 0.85); sat = lerp(sat, 50, g); l = lerp(l, 52, g); }
+        let c, col = hsl(h, sat, l);
+        const spot = tt > 0.2 && tt < 0.95 && as < 0.95 && eo > 0.35 &&
+          Math.sin(tt * 53 + k * 5.1 + j * 3.7) * Math.sin(j * 4.3 + k * 1.3 + tt * 29) > 0.62;
+        if (spot) { c = Math.sin(tt * 91 + j * 7 + k) > 0.2 ? "%" : "."; col = hsl(342, 80, 22); }
+        else if (as > 0.86 && eo > 0.2) { c = "'`,.:"[(ti + j + k) % 5]; col = hsl(275, 55, 86); }  /* white fuzzy rim */
+        else if (j === mid) c = axCh;
+        else if (tt > 0.96) { c = "*"; col = hsl(h, 60, 85); }
+        else c = "+*#%@"[clamp(((l - 22) / 26 * 4) | 0, 0, 4)];
+        plot(X, Y, Z, c, col);
+        if (as > 0.93 && eo > 0.3 && (ti + j + k) % 2 === 0)       /* fine hairs beyond the edge */
+          plot(hx + bx - sp * w * s * 1.12, hy - ly * ct + (bz + cp * w * s * 1.12) * st, Z - 1, "'`.,;"[(ti * 3 + k) % 5], hsl(270, 50, 90));
+      }
+    }
+  }
+  /* long lime stamens with orange anthers + pistil */
+  if (o > 0.3) {
+    const e = sm((o - 0.3) / 0.5), NSt = 16;
+    for (let k = 0; k < 7; k++) {
+      const pis = k === 6, phi = k * 0.95 + F.rot + 0.4, len = L * (pis ? 1.0 : 0.85) * e, a0 = pis ? 0.35 : 0.55 + 0.1 * Math.sin(k * 2);
+      let px = hx, py = hy;
+      for (let ti = 1; ti <= NSt; ti++) {
+        const t = ti / NSt, a = a0 + (pis ? 0.15 : 0.6) * t * e;
+        const lx = Math.sin(a) * Math.cos(phi) * len * t, ly = Math.cos(a) * len * t, lz = Math.sin(a) * Math.sin(phi) * len * t;
+        const X = hx + lx, Y = hy - ly * ct + lz * st, Z = lz * ct + ly * st + zb + 60;
+        if (!pis && t > 0.84) { plot(X, Y, Z + 8, "@", hsl(24, 90, 46)); plot(X + cw, Y, Z + 8, "@", hsl(24, 90, 40)); plot(X - cw, Y, Z + 8, "#", hsl(24, 90, 36)); }
+        else if (pis && ti === NSt) { plot(X, Y, Z + 8, "*", hsl(80, 70, 78)); plot(X - cw, Y, Z + 8, "Y", hsl(80, 70, 70)); plot(X + cw, Y, Z + 8, "Y", hsl(80, 70, 70)); }
+        else plot(X, Y, Z, dirCh(X - px, Y - py), hsl(80, 75, 60 + (ti % 2) * 8));
+        px = X; py = Y;
+      }
+    }
+  }
+}
+
+/* ---------- scene ---------- */
+function scene(t, dt) {
+  const wEnv = 0.35 + 0.65 * sm((t - 10) / 4);
+  ctx.globalCompositeOperation = "lighter";
+  for (const F of FL) {
+    const g = sm((t - 1.5 - F.d * 0.5) / 4);
+    if (g <= 0) continue;
+    const wind = (Math.sin(t * 0.9 + F.ph) + 0.45 * Math.sin(t * 1.7 + F.ph * 1.7)) * wEnv;
+    const P0 = [F.b * W, H + 8], P2 = [F.x * W + wind * U * 0.2, F.y * H];
+    const P1 = [(P0[0] + P2[0]) / 2 + F.bend * U + wind * U * 0.07, (P0[1] + P2[1]) / 2 + U * 0.4];
+    /* stem */
+    const len = Math.hypot(P2[0] - P0[0], P2[1] - P0[1]) * 1.05;
+    const n = Math.max(2, Math.ceil(len * g / (ch * 0.8)));
+    for (let i = 0; i <= n; i++) {
+      const u = g * i / n, p = bez(P0, P1, P2, u), d = bezD(P0, P1, P2, u);
+      plot(p[0], p[1], -300, dirCh(d[0], d[1]), hsl(122 + (i * 7) % 20, 55, 26 + (i % 3) * 7));
+      plot(p[0] + cw, p[1], -301, '|', hsl(130, 50, 20));
+    }
+    /* leaves */
+    for (const lf of LEAVES) {
+      const lg = sm((g - lf.u - 0.05) / 0.25);
+      if (lg > 0) { const p = bez(P0, P1, P2, lf.u); leaf(p[0], p[1], lf.side, U * F.s * 0.95 * lg, wind); }
+    }
+    /* head */
+    const head = bez(P0, P1, P2, g);
+    const o = sm((t - openStart(F)) / OPEN_DUR) * F.open;
+    const L = U * F.s * (0.35 + 0.65 * sm(g));
+    const glow = ctx.createRadialGradient(head[0], head[1], 0, head[0], head[1], L * 1.7);
+    glow.addColorStop(0, `rgba(255,50,120,${0.07 + 0.2 * o})`); glow.addColorStop(1, "rgba(255,50,120,0)");
+    ctx.fillStyle = glow; ctx.fillRect(head[0] - L * 1.7, head[1] - L * 1.7, L * 3.4, L * 3.4);
+    flower(F, head[0], head[1], o, L, wind);
+    /* sparkles while blooming */
+    if (F.open === 1 && o > 0.04 && o < 0.97 && F.tips.length && rnd() < dt * 14) { const tp = F.tips[(rnd() * F.tips.length) | 0]; spark(tp[0], tp[1], 2, false); }
+    if (!F.b1 && o > 0.5) { F.b1 = true; spark(head[0], head[1], mobile ? 8 : 16, true); }
+    if (!F.b2 && o > 0.97) { F.b2 = true; spark(head[0], head[1], mobile ? 12 : 24, true); }
+  }
+  ctx.globalCompositeOperation = "source-over";
+  for (const i of touched) {
+    ctx.fillStyle = gcol[i];
+    ctx.fillText(gch[i], (i % cols) * cw, ((i / cols) | 0) * ch);
+    gz[i] = -1e9;
+  }
+  touched.length = 0;
+
+  /* floating motes */
+  const me = sm((t - 1) / 2);
+  for (const m of motes) {
+    m.y -= m.s * dt; m.x += Math.sin(t * 0.6 + m.ph) * 8 * dt;
+    if (m.y < -10) { m.y = H + 10; m.x = rnd() * W; }
+    ctx.globalAlpha = me * (0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2 + m.ph)));
+    ctx.fillStyle = hsl(340, 85, 82); ctx.fillText(".", m.x, m.y);
+  }
+  /* sparkle particles */
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.l += dt;
+    if (p.l > p.m) { parts.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.985; p.vy = p.vy * 0.985 - 6 * dt;
+    ctx.globalAlpha = (1 - p.l / p.m) * (0.6 + 0.4 * Math.sin(p.l * 18));
+    ctx.fillStyle = hsl(p.h, 100, 80); ctx.fillText(p.c, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- flow: intro → bloom → message ---------- */
+const intro = $("#intro"), nm = $("#nm"), msg = $("#msg"), mt = $("#mt"), ctl = $("#ctl");
+let name = "", t0 = null, last = 0, typing = false, typeStart = 0, fullText = "";
+try { name = localStorage.getItem("lilyName") || ""; } catch (e) {}
+nm.value = name;
+
+function begin() {
+  msg.classList.remove("on"); ctl.classList.remove("on"); mt.textContent = ""; typing = false;
+  parts.length = 0; FL.forEach(F => { F.b1 = F.b2 = false; });
+  t0 = performance.now() + 500;
+}
+function start() {
+  const v = nm.value.trim();
+  if (!v) { nm.classList.remove("shake"); void nm.offsetWidth; nm.classList.add("shake"); nm.focus(); return; }
+  name = v;
+  try { localStorage.setItem("lilyName", v); } catch (e) {}
+  nm.blur(); intro.classList.add("hide"); begin();
+}
+$("#go").addEventListener("click", start);
+nm.addEventListener("keydown", e => { if (e.key === "Enter") start(); });
+$("#rp").addEventListener("click", begin);
+$("#chg").addEventListener("click", () => {
+  t0 = null; typing = false; msg.classList.remove("on"); ctl.classList.remove("on");
+  intro.classList.remove("hide"); nm.value = name; setTimeout(() => nm.focus(), 600);
+});
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min((now - last) / 1000, 0.05); last = now;
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  ctx.font = fs + 'px "Fira Code",monospace'; ctx.textBaseline = "top";
+  drawStars(now / 1000);
+  if (t0 === null) return;
+  const t = (now - t0) / 1000;
+  if (t < 0) return;
+  scene(t, dt);
+  if (t > T_MSG && !typing && !msg.classList.contains("on")) {
+    fullText = `The beautiful flowers for a beautiful person, ${name} ❤️`;
+    typing = true; typeStart = now; msg.classList.add("on");
+  }
+  if (typing) {
+    const n = Math.min(fullText.length, Math.floor((now - typeStart) / 60));
+    mt.textContent = fullText.slice(0, n);
+    if (n >= fullText.length) { typing = false; ctl.classList.add("on"); }
+  }
+}
+
+addEventListener("resize", resize);
+resize();
+requestAnimationFrame(t => { last = t; frame(t); });
+if (!name) nm.focus();
+</script>
+</body>
+</html>
